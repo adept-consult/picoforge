@@ -296,3 +296,60 @@ fn card_piv() {
         io::piv_change_pin("123456".into(), "123456".into()),
     );
 }
+
+/// PicoForge must not reset the card when it lets go of it: a reset ends the
+/// session of any other program sharing the reader (GnuPG's scdaemon).
+#[test]
+fn card_release_keeps_other_sessions() {
+    if !enabled() {
+        return;
+    }
+    use crate::hal::transport::pcsc::SharedCard;
+    use pcsc::{Context, Scope};
+    let ctx = step("establish PC/SC context", Context::establish(Scope::User));
+    let mut names = vec![0u8; 2048];
+    let reader = step("list readers", ctx.list_readers(&mut names))
+        .next()
+        .expect("a reader")
+        .to_owned();
+
+    // Stand-in for scdaemon: shared connection, OpenPGP selected, user PIN verified.
+    // Closed with LeaveCard at the end, so the test doesn't reset the card either.
+    let other = step("connect like scdaemon", SharedCard::connect(&ctx, &reader));
+    let mut rx = [0u8; 258];
+    let send = |apdu: &[u8], rx: &mut [u8; 258]| -> Result<Vec<u8>, pcsc::Error> {
+        other.transmit(apdu, rx).map(|r| r.to_vec())
+    };
+    let select = [
+        0x00, 0xA4, 0x04, 0x00, 0x06, 0xD2, 0x76, 0x00, 0x01, 0x24, 0x01,
+    ];
+    let mut verify = vec![0x00, 0x20, 0x00, 0x82, 0x06];
+    verify.extend_from_slice(b"123456");
+    assert!(step("select OpenPGP", send(&select, &mut rx)).ends_with(&[0x90, 0x00]));
+    assert!(step("verify PIN", send(&verify, &mut rx)).ends_with(&[0x90, 0x00]));
+
+    // PicoForge scans the key, reads its configuration and opens an applet,
+    // releasing the card each time.
+    step(
+        "PicoForge management read",
+        rescue::read_management_config(),
+    );
+    step("PicoForge rescue read", rescue::read_device_details());
+    drop(step(
+        "PicoForge OpenPGP session",
+        crate::hal::transport::ccid::CcidSession::open(&select[5..]),
+    ));
+
+    // The other program's connection must survive, with OpenPGP still the
+    // selected applet: scdaemon sends its next command without selecting again.
+    // Before the fix this failed with SCARD_W_RESET_CARD, and without the
+    // re-select it reached the wrong applet; both left gpg broken until
+    // scdaemon was restarted.
+    let get_data = [0x00, 0xCA, 0x00, 0x6E, 0x00];
+    let after = step("other connection still usable", send(&get_data, &mut rx));
+    assert!(
+        after.ends_with(&[0x90, 0x00]),
+        "OpenPGP no longer selected: {:02X?}",
+        &after[after.len().saturating_sub(2)..]
+    );
+}

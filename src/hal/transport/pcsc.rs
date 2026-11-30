@@ -6,7 +6,7 @@
 
 use crate::error::PFError;
 use crate::hal::{rescue::constants::*, types::FirmwareType};
-use pcsc::{Context, Protocols, Scope, ShareMode};
+use pcsc::{Context, Disposition, Protocols, Scope, ShareMode};
 use std::{
     ffi::CString,
     sync::{OnceLock, RwLock},
@@ -18,6 +18,68 @@ const RESCUE_PRODUCT_FIDO: u8 = 2;
 /// number, and the host emulator uses a 16-byte id, so longer is accepted.
 const RESCUE_IDENTITY_LEN: usize = 12;
 const RESCUE_MCU_CODES: [u8; 5] = [0, 1, 2, 3, 4];
+
+/// OpenPGP applet AID, re-selected before a Pico key is released.
+const OPENPGP_AID: &[u8] = &[0xD2, 0x76, 0x00, 0x01, 0x24, 0x01];
+
+/// A shared card connection that leaves the card usable for other programs.
+///
+/// GnuPG's scdaemon keeps the card open, selects the OpenPGP applet once and
+/// assumes it stays selected. PicoForge broke that in two ways, so `gpg` failed
+/// after PicoForge had scanned or used the key until scdaemon was restarted:
+/// - `pcsc::Card`'s own `Drop` disconnects with `ResetCard`, power-cycling the
+///   card for every client. This disconnects with `LeaveCard` instead.
+/// - The selected applet is shared by all clients, and PicoForge selects others
+///   (Rescue, Management, PIV, ...). For a card identified as a Pico key, OpenPGP
+///   is selected again before release, the state scdaemon expects.
+pub struct SharedCard {
+    card: Option<pcsc::Card>,
+    restore_openpgp: bool,
+}
+
+impl SharedCard {
+    /// Connect to `reader` in shared mode.
+    pub fn connect(ctx: &Context, reader: &std::ffi::CStr) -> Result<Self, pcsc::Error> {
+        ctx.connect(reader, ShareMode::Shared, Protocols::ANY)
+            .map(|card| Self {
+                card: Some(card),
+                restore_openpgp: false,
+            })
+    }
+
+    /// Mark this card as a Pico key, so OpenPGP is re-selected before release.
+    /// Unrelated cards in other readers are left alone.
+    pub fn mark_pico_key(&mut self) {
+        self.restore_openpgp = true;
+    }
+}
+
+impl std::ops::Deref for SharedCard {
+    type Target = pcsc::Card;
+
+    fn deref(&self) -> &pcsc::Card {
+        self.card
+            .as_ref()
+            .expect("SharedCard is only emptied while being dropped")
+    }
+}
+
+impl Drop for SharedCard {
+    fn drop(&mut self) {
+        let Some(card) = self.card.take() else {
+            return;
+        };
+        if self.restore_openpgp {
+            // Best effort: firmware without OpenPGP just answers 6A82.
+            let _ = select_aid(&card, OPENPGP_AID);
+        }
+        if let Err((card, error)) = card.disconnect(Disposition::LeaveCard) {
+            log::debug!("PC/SC disconnect failed: {error}");
+            // Dropping it would reset the card; the context release frees it.
+            std::mem::forget(card);
+        }
+    }
+}
 
 static ACTIVE_DEVICE_SERIAL: OnceLock<RwLock<Option<String>>> = OnceLock::new();
 
@@ -115,7 +177,7 @@ pub(crate) fn ordered_readers(ctx: &Context) -> Result<Vec<CString>, PFError> {
 /// PC/SC transport wrapping a connected ISO 7816-4 smart card.
 pub struct PcscTransport {
     /// The connected PC/SC card handle.
-    pub card: pcsc::Card,
+    pub card: SharedCard,
     /// Firmware type determined during the SELECT AID exchange.
     pub firmware_type: FirmwareType,
     /// Raw response bytes from the SELECT AID command.
@@ -147,7 +209,7 @@ impl PcscTransport {
         let mut last_error = None;
         for reader in readers {
             let reader_name = reader.to_string_lossy();
-            let card = match ctx.connect(reader.as_c_str(), ShareMode::Shared, Protocols::ANY) {
+            let mut card = match SharedCard::connect(&ctx, reader.as_c_str()) {
                 Ok(card) => card,
                 Err(error) => {
                     last_error = Some(error.to_string());
@@ -163,6 +225,7 @@ impl PcscTransport {
                     continue;
                 }
             };
+            card.mark_pico_key();
             if expected_serial
                 .as_deref()
                 .is_some_and(|serial| serial != identity.serial)

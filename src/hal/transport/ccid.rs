@@ -10,12 +10,12 @@
 // `send_chained` is consumed by the PIV/OpenPGP import stages, not by OATH.
 #![allow(dead_code)]
 
-use super::pcsc::{active_device_serial, ordered_readers, probe_device_identity};
+use super::pcsc::{SharedCard, active_device_serial, ordered_readers, probe_device_identity};
 use crate::error::PFError;
 use crate::hal::apdu::{
     Apdu, CLA_CHAIN, CLA_ISO, INS_GET_RESPONSE, INS_SELECT, INS_SEND_REMAINING, StatusWord,
 };
-use pcsc::{Context, Protocols, Scope, ShareMode};
+use pcsc::{Context, Scope};
 
 /// Largest single PC/SC response chunk we read before assembling via GET RESPONSE.
 const RX_BUF: usize = 4096;
@@ -24,7 +24,7 @@ const CHAIN_CHUNK: usize = 255;
 
 /// An open PC/SC card bound to one applet (selected by AID).
 pub struct CcidSession {
-    card: pcsc::Card,
+    card: SharedCard,
     /// The applet's `SELECT` response (FCI / version block), parsed per applet.
     pub select_resp: Vec<u8>,
 }
@@ -47,7 +47,7 @@ impl CcidSession {
         let mut last_error = None;
         for reader in readers {
             let reader_name = reader.to_string_lossy();
-            let card = match ctx.connect(reader.as_c_str(), ShareMode::Shared, Protocols::ANY) {
+            let mut card = match SharedCard::connect(&ctx, reader.as_c_str()) {
                 Ok(card) => card,
                 Err(error) => {
                     last_error = Some(error.to_string());
@@ -63,6 +63,7 @@ impl CcidSession {
                     continue;
                 }
             };
+            card.mark_pico_key();
             if expected_serial
                 .as_deref()
                 .is_some_and(|serial| serial != identity.serial)
