@@ -1,0 +1,41 @@
+name: "Fork Flatpak build"
+
+# Builds a Flatpak bundle of this branch with the project's own
+# .github/scripts/build_flatpak.sh and manifest, and keeps it as a downloadable
+# workflow artifact. Only runs on forks, never on librekeys/picoforge.
+on:
+  push:
+    branches:
+      - pico-openpgp-piv
+  workflow_dispatch:
+
+jobs:
+  flatpak:
+    if: github.repository != 'librekeys/picoforge'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream
+
+      - name: Build Flatpak
+        env:
+          version: "0.10.0-pico-openpgp-piv"
+        run: |
+          chmod +x .github/scripts/build_flatpak.sh
+          ./.github/scripts/build_flatpak.sh ubuntu-latest
+
+      - name: Upload Flatpak bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: picoforge-pico-openpgp-piv-flatpak-x86_64
+          path: "*.flatpak"
+          if-no-files-found: error
+          retention-days: 30
