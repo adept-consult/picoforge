@@ -410,30 +410,40 @@ impl DeviceRepo {
 
     // ── Applet gating (read already-held device state) ────────────────────
 
+    /// The connected firmware, with the Management applet's supported-apps
+    /// mask attached (used to detect applets bundled into pico-fido builds).
+    fn firmware(&self) -> Option<AnyFirmware> {
+        let status = self.status.as_ref()?;
+        Some(
+            AnyFirmware::new(status.firmware_type.clone(), &status.info.firmware_version)
+                .with_supported_apps(self.management_apps.as_ref().map(|m| m.usb_supported)),
+        )
+    }
+
+    /// Read pico-fido's Management applet over PC/SC. Absent CCID, or a build
+    /// without a Management applet, simply yields `None` (no extra applets).
+    fn read_pico_management_apps() -> Option<types::ManagementAppConfig> {
+        io::read_management_config(DeviceMethod::Rescue).ok()
+    }
+
     /// OATH feature profile of the connected firmware, if it exposes the applet.
     pub fn oath_features(&self) -> Option<OathFeatures> {
-        let status = self.status.as_ref()?;
-        AnyFirmware::new(status.firmware_type.clone(), &status.info.firmware_version)
-            .oath_features()
+        self.firmware()?.oath_features()
     }
 
     /// OTP feature profile of the connected firmware, if it exposes the applet.
     pub fn otp_features(&self) -> Option<OtpFeatures> {
-        let status = self.status.as_ref()?;
-        AnyFirmware::new(status.firmware_type.clone(), &status.info.firmware_version).otp_features()
+        self.firmware()?.otp_features()
     }
 
     /// PIV feature profile of the connected firmware, if it exposes the applet.
     pub fn piv_features(&self) -> Option<PivFeatures> {
-        let status = self.status.as_ref()?;
-        AnyFirmware::new(status.firmware_type.clone(), &status.info.firmware_version).piv_features()
+        self.firmware()?.piv_features()
     }
 
     /// OpenPGP feature profile of the connected firmware, if it exposes the applet.
     pub fn openpgp_features(&self) -> Option<OpenPgpFeatures> {
-        let status = self.status.as_ref()?;
-        AnyFirmware::new(status.firmware_type.clone(), &status.info.firmware_version)
-            .openpgp_features()
+        self.firmware()?.openpgp_features()
     }
 
     /// Whether an applet capability bit is enabled in USB Applications. Lenient
@@ -462,7 +472,7 @@ impl DeviceRepo {
                 io::read_management_config(status.method.clone()).ok(),
             )
         } else {
-            (None, None)
+            (None, Self::read_pico_management_apps())
         };
         Ok(FreshDeviceState {
             status,
@@ -764,7 +774,7 @@ impl DeviceRepo {
                     self.management_apps = io::read_management_config(status.method.clone()).ok();
                 } else {
                     self.led_status = None;
-                    self.management_apps = None;
+                    self.management_apps = Self::read_pico_management_apps();
                 }
             }
             Err(e) => {

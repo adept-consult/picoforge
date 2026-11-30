@@ -22,6 +22,13 @@ const OPT_ALGO: &[(&str, u8)] = &[
     ("RSA-3072", 0x05),
     ("RSA-4096", 0x16),
 ];
+/// Generation choices for firmware without Ed25519/X25519/RSA-4096 generation.
+const OPT_ALGO_CORE: &[(&str, u8)] = &[
+    ("ECC P-256", 0x11),
+    ("ECC P-384", 0x14),
+    ("RSA-2048", 0x07),
+    ("RSA-3072", 0x05),
+];
 const OPT_PIN_POLICY: &[(&str, u8)] = &[("Default", 0), ("Never", 1), ("Once", 2), ("Always", 3)];
 const OPT_TOUCH_POLICY: &[(&str, u8)] =
     &[("Default", 0), ("Never", 1), ("Always", 2), ("Cached", 3)];
@@ -139,6 +146,15 @@ impl PivViewModel {
         }
     }
 
+    /// Whether the firmware generates Ed25519, X25519 and RSA-4096 keys.
+    fn extended_algos(&self, cx: &App) -> bool {
+        self.device
+            .read(cx)
+            .piv_features()
+            .map(|f| f.extended_algos)
+            .unwrap_or(false)
+    }
+
     /// The stored management-key algorithm (default AES-192).
     fn mgm_algo(&self) -> u8 {
         self.info
@@ -251,7 +267,12 @@ impl PivViewModel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let algo_sel = select_state(window, cx, OPT_ALGO, 0);
+        let algos: &'static [(&str, u8)] = if self.extended_algos(cx) {
+            OPT_ALGO
+        } else {
+            OPT_ALGO_CORE
+        };
+        let algo_sel = select_state(window, cx, algos, 0);
         let pin_sel = select_state(window, cx, OPT_PIN_POLICY, 0);
         let touch_sel = select_state(window, cx, OPT_TOUCH_POLICY, 0);
         let mgm = self.mgm_input(window, cx);
@@ -270,7 +291,7 @@ impl PivViewModel {
                 let Some(auth) = resolve_mgm_auth(&mgm, protected, mgm_algo, &view, cx) else {
                     return;
                 };
-                let algo = selected_key(&algo_sel, OPT_ALGO, cx);
+                let algo = selected_key(&algo_sel, algos, cx);
                 let pin_pol = selected_key(&pin_sel, OPT_PIN_POLICY, cx);
                 let touch_pol = selected_key(&touch_sel, OPT_TOUCH_POLICY, cx);
                 window.close_dialog(cx);

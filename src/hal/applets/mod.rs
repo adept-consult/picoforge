@@ -41,6 +41,10 @@ pub struct PivFeatures {
     pub attestation: bool,
     /// The 20 retired key slots (82..95).
     pub retired_slots: bool,
+    /// On-device generation of Ed25519, X25519 and RSA-4096 keys (the
+    /// YubiKey 5.7 additions). Without it, only P-256, P-384, RSA-2048 and
+    /// RSA-3072 are offered.
+    pub extended_algos: bool,
 }
 
 /// OpenPGP applet features a firmware exposes, read by the OpenPGP screen.

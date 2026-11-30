@@ -22,6 +22,11 @@ pub struct PicoFidoFirmware {
     /// Whether the device responded positively to the legacy
     /// VendorPrototype 0xFF probe (PicoForge CONFIG_PHY_* commands).
     has_legacy_vendor: bool,
+    /// `USB_CAP_*` mask the Management applet reports as supported, when it
+    /// was read. Builds that bundle extra applets (for example a merged
+    /// Pico FIDO + Pico OpenPGP firmware) advertise `USB_CAP_OPENPGP` /
+    /// `USB_CAP_PIV` here; stock pico-fido does not.
+    supported_apps: Option<u16>,
 }
 
 impl PicoFidoFirmware {
@@ -30,12 +35,24 @@ impl PicoFidoFirmware {
         Self {
             version,
             has_legacy_vendor: false,
+            supported_apps: None,
         }
     }
 
     pub fn with_legacy_vendor(mut self, legacy: bool) -> Self {
         self.has_legacy_vendor = legacy;
         self
+    }
+
+    /// Record the Management applet's supported-applications mask.
+    pub fn with_supported_apps(mut self, mask: Option<u16>) -> Self {
+        self.supported_apps = mask;
+        self
+    }
+
+    /// Whether the Management applet reported `cap` as supported.
+    pub fn reports_app(&self, cap: u16) -> bool {
+        self.supported_apps.is_some_and(|m| m & cap != 0)
     }
 }
 

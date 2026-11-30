@@ -8,6 +8,7 @@
 
 use crate::hal::applets::{OathFeatures, OpenPgpFeatures, OtpFeatures, PivFeatures};
 use crate::hal::firmwares::{AnyFirmware, PicoFidoFirmware, RSKeyFirmware};
+use crate::hal::rescue::constants::{USB_CAP_OPENPGP, USB_CAP_PIV};
 
 /// Feature answers per applet. `None` means the firmware exposes no such applet
 /// (or it is not yet characterised) → the screen renders an honest empty state
@@ -56,6 +57,7 @@ impl AppletProfile for RSKeyFirmware {
             import_cert: true,
             attestation: true,
             retired_slots: true,
+            extended_algos: true,
         })
     }
 
@@ -91,9 +93,44 @@ impl AppletProfile for PicoFidoFirmware {
             swap: true,
         })
     }
+
+    fn piv(&self) -> Option<PivFeatures> {
+        // Stock pico-fido has no PIV applet. Builds that bundle Pico OpenPGP's
+        // PIV applet advertise it through the Management applet.
+        // Pico OpenPGP's PIV generates RSA-1024/2048/3072 and P-256/P-384 only.
+        self.reports_app(USB_CAP_PIV).then_some(PivFeatures {
+            generate: true,
+            import_cert: true,
+            attestation: true,
+            retired_slots: true,
+            extended_algos: false,
+        })
+    }
+
+    fn openpgp(&self) -> Option<OpenPgpFeatures> {
+        // Pico OpenPGP: OpenPGP Card 3.4 with RSA and EC keys, UIF (touch)
+        // and reset code. Only present when the Management applet says so.
+        self.reports_app(USB_CAP_OPENPGP)
+            .then_some(OpenPgpFeatures {
+                generate: true,
+                touch: true,
+                reset_code: true,
+                ecc: true,
+            })
+    }
 }
 
 impl AnyFirmware {
+    /// Attach the Management applet's supported-applications mask. Only
+    /// pico-fido uses it (to detect bundled OpenPGP/PIV applets); RS-Key's
+    /// profile is static.
+    pub fn with_supported_apps(self, mask: Option<u16>) -> Self {
+        match self {
+            Self::PicoFido(fw) => Self::PicoFido(fw.with_supported_apps(mask)),
+            other => other,
+        }
+    }
+
     /// OATH feature profile for the inner firmware.
     pub fn oath_features(&self) -> Option<OathFeatures> {
         match self {

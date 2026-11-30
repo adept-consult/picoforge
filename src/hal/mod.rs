@@ -26,3 +26,6 @@ pub mod offboard;
 pub mod rescue;
 pub mod transport;
 pub mod types;
+
+#[cfg(test)]
+mod emu_tests;
