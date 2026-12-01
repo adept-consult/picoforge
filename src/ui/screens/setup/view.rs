@@ -119,15 +119,31 @@ impl SetupViewModel {
         let Some(f) = self.facts.clone() else {
             return col.child(para("Checking your key…", theme));
         };
+        let current_name = if f.name.is_empty() {
+            "default name".to_string()
+        } else {
+            format!("\"{}\"", f.name)
+        };
         let mut card = section(
             "Your key",
             format!(
-                "Serial {} · firmware {}",
+                "{current_name} · serial {} · firmware {}",
                 f.serial.clone().unwrap_or_else(|| "unknown".into()),
                 f.firmware
             ),
             theme,
         );
+        if f.rename_base.is_some() {
+            card = card
+                .child(field("Name this key (optional)", &self.inputs.key_name))
+                .child(para(
+                    "A name like \"Primary key\" or \"Backup key\" tells your keys apart in \
+                     PicoForge and in your computer's device lists. Up to 31 characters. Saving \
+                     a new name asks you to press the button on the key, and it shows after you \
+                     unplug the key and plug it back in.",
+                    theme,
+                ));
+        }
         if f.fido {
             let (t, w) = match (f.fido_pin_set, f.fido_retries) {
                 (Some(true), Some(n)) => (format!("Set ({n} tries left)"), n < 8),

@@ -25,6 +25,29 @@ pub fn split_cardholder_name(name: &str) -> (String, String) {
     }
 }
 
+/// The longest name the key can hold: a 32-byte field including the final zero.
+pub const KEY_NAME_MAX: usize = 31;
+
+/// Check a name for the key. The key reports it as its USB product name, so
+/// it must be plain printable ASCII.
+pub fn check_key_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("Type a name for the key.".into());
+    }
+    if !name.chars().all(|c| (' '..='~').contains(&c)) {
+        return Err(
+            "Use only plain letters, numbers, spaces and common punctuation in the key name."
+                .into(),
+        );
+    }
+    if name.len() > KEY_NAME_MAX {
+        return Err(format!(
+            "The key name can be at most {KEY_NAME_MAX} characters."
+        ));
+    }
+    Ok(())
+}
+
 /// Turn device errors into something a person can act on.
 pub fn friendly_error(e: &str) -> String {
     let has = |s: &str| e.contains(s);
@@ -70,6 +93,16 @@ mod tests {
             split_cardholder_name("van<der<Berg<<Mary<Ann"),
             ("Mary Ann".into(), "van der Berg".into())
         );
+    }
+
+    #[test]
+    fn key_names() {
+        assert!(check_key_name("Primary key").is_ok());
+        assert!(check_key_name("Backup key #2 (safe)").is_ok());
+        assert!(check_key_name("").is_err());
+        assert!(check_key_name("Clé de secours").is_err());
+        assert!(check_key_name(&"x".repeat(31)).is_ok());
+        assert!(check_key_name(&"x".repeat(32)).is_err());
     }
 
     #[test]

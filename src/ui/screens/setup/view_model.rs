@@ -7,10 +7,11 @@
 //! the key changes; the summary at the end never contains them.
 
 use super::pin_rules::{PinKind, check_new};
-use super::text::{cardholder_name, friendly_error, split_cardholder_name};
+use super::text::{cardholder_name, check_key_name, friendly_error, split_cardholder_name};
 use crate::ui::app::AppModels;
 use crate::ui::models::device::{
-    DeviceEvent, DeviceRepo, USB_CAP_OPENPGP, USB_CAP_PIV, openpgp, piv,
+    AppConfigInput, DeviceEvent, DeviceMethod, DeviceRepo, USB_CAP_OPENPGP, USB_CAP_PIV, openpgp,
+    piv,
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
@@ -42,6 +43,7 @@ impl Step {
 /// Things the summary reports on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
+    KeyName,
     FidoPin,
     PgpUser,
     PgpAdmin,
@@ -57,6 +59,12 @@ pub enum Item {
 pub struct KeyFacts {
     pub serial: Option<String>,
     pub firmware: String,
+    /// The name the key gives itself over USB (empty = firmware default).
+    pub name: String,
+    /// The key's current settings, used to rename it without changing anything
+    /// else (a settings write replaces them all). `None` if renaming isn't
+    /// possible over this connection.
+    pub rename_base: Option<AppConfigInput>,
     pub fido: bool,
     pub fido_pin_set: Option<bool>,
     pub fido_retries: Option<u8>,
@@ -90,6 +98,7 @@ impl KeyFacts {
 
 /// Every text field the wizard shows. Created once per run of the wizard.
 pub struct Inputs {
+    pub key_name: Entity<InputState>,
     pub fido_current: Entity<InputState>,
     pub fido_new: Entity<InputState>,
     pub fido_confirm: Entity<InputState>,
@@ -143,6 +152,7 @@ impl Inputs {
             cx.new(|cx| InputState::new(window, cx).placeholder(p))
         };
         Self {
+            key_name: plain("e.g. Primary key, Backup key"),
             fido_current,
             fido_new,
             fido_confirm,
@@ -212,6 +222,8 @@ pub struct SetupViewModel {
     /// Admin PIN proven correct (or set) during this run, so the details page
     /// doesn't have to ask for it again. Dropped when the wizard ends.
     admin_pin: Option<String>,
+    /// The name being given to the key on the first page.
+    pending_name: Option<String>,
     /// Bumped on every restart so the pages' scroll positions start fresh.
     pub(super) run: u32,
     _read_task: Option<Task<()>>,
@@ -252,6 +264,7 @@ impl SetupViewModel {
             inputs: Inputs::new(window, cx),
             changed: Vec::new(),
             admin_pin: None,
+            pending_name: None,
             run: 0,
             _read_task: None,
             _op_task: None,
@@ -290,9 +303,39 @@ impl SetupViewModel {
         let piv_available =
             ccid && repo.piv_features().is_some() && repo.applet_enabled(USB_CAP_PIV);
         let fido_info = repo.fido_info.clone();
+        let c = &status.config;
+        // Renaming goes through the smart-card (Rescue) channel, which
+        // rewrites every setting at once, so start from the current ones.
+        // A VID:PID the key doesn't override reads back empty; leave it out
+        // so the key keeps using its built-in one.
+        let has_ids = !c.vid.is_empty() && !c.pid.is_empty();
+        // Options read back as all-off when the key never stored any; writing
+        // that back would turn "power cycle on reset" off, so leave them out
+        // and let the key keep its defaults.
+        let opts_read = c.led_dimmable || c.power_cycle_on_reset || c.led_steady;
+        let rename_base = (status.method == DeviceMethod::Rescue).then(|| AppConfigInput {
+            vid: has_ids.then(|| c.vid.clone()),
+            pid: has_ids.then(|| c.pid.clone()),
+            product_name: None,
+            manufacturer_name: Some(c.manufacturer_name.clone()),
+            led_gpio: c.led_gpio,
+            led_brightness: c.led_brightness,
+            touch_timeout: c.touch_timeout,
+            led_driver: c.led_driver,
+            led_dimmable: opts_read.then_some(c.led_dimmable),
+            power_cycle_on_reset: opts_read.then_some(c.power_cycle_on_reset),
+            led_steady: opts_read.then_some(c.led_steady),
+            enable_secp256k1: None,
+            raw_curves_mask: c.raw_curves_mask,
+            led_order: c.led_order,
+            enabled_usb_itf: c.enabled_usb_itf,
+            led_num: c.led_num,
+        });
         let mut base = KeyFacts {
             serial: Self::current_serial(&self.device, cx),
             firmware: status.info.firmware_version.clone(),
+            name: c.product_name.clone(),
+            rename_base,
             fido: fido_info.is_some(),
             fido_pin_set: fido_info
                 .as_ref()
@@ -409,20 +452,12 @@ impl SetupViewModel {
         self.go_to(s, window, cx);
     }
 
-    pub(super) fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.facts.is_none() {
-            return;
-        }
-        self.changed.clear();
-        let s = self.neighbour(1);
-        self.go_to(s, window, cx);
-    }
-
     /// Start over for another key (or the same one), with empty fields.
     pub(super) fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.inputs = Inputs::new(window, cx);
         self.changed.clear();
         self.admin_pin = None;
+        self.pending_name = None;
         self.step = Step::Welcome;
         self.error = None;
         self.run += 1;
@@ -447,8 +482,11 @@ impl SetupViewModel {
         self.error = None;
         let planned = match self.step {
             Step::Welcome => {
-                self.start(window, cx);
-                return;
+                if self.facts.is_none() {
+                    return;
+                }
+                self.changed.clear();
+                self.plan_name(cx)
             }
             Step::Fido => self.plan_fido(cx),
             Step::OpenPgp => self.plan_pgp(cx),
@@ -470,6 +508,28 @@ impl SetupViewModel {
 
     fn text(input: &Entity<InputState>, cx: &App) -> String {
         input.read(cx).text().to_string()
+    }
+
+    fn plan_name(&mut self, cx: &App) -> Result<Vec<Op>, String> {
+        let name = Self::text(&self.inputs.key_name, cx).trim().to_string();
+        let facts = self.facts.clone().unwrap_or_default();
+        if name.is_empty() || name == facts.name {
+            return Ok(vec![]);
+        }
+        check_key_name(&name)?;
+        let Some(mut cfg) = facts.rename_base else {
+            return Err(
+                "This key can't be renamed over this connection. Use Advanced tools → Configuration."
+                    .into(),
+            );
+        };
+        cfg.product_name = Some(name.clone());
+        self.pending_name = Some(name);
+        Ok(vec![Op::new(Item::KeyName, "Key name", move || {
+            DeviceRepo::write_all_config_blocking(DeviceMethod::Rescue, Some(cfg), None, None, None)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })])
     }
 
     fn plan_fido(&mut self, cx: &App) -> Result<Vec<Op>, String> {
@@ -719,7 +779,16 @@ impl SetupViewModel {
                         if !ok.is_empty() {
                             msg.push_str(&format!("Saved: {}. ", ok.join(", ")));
                         }
-                        msg.push_str(&format!("{label}: {}", friendly_error(&e)));
+                        let why = if label == "Key name"
+                            && e.contains("Conditions of use not satisfied")
+                        {
+                            "the key wasn't confirmed. Press the button on the key when it \
+                             starts flashing, then try again."
+                                .to_string()
+                        } else {
+                            friendly_error(&e)
+                        };
+                        msg.push_str(&format!("{label}: {why}"));
                         this.error = Some(msg);
                     }
                 }
@@ -736,6 +805,22 @@ impl SetupViewModel {
         let f = self.facts.clone().unwrap_or_default();
         let did = |it: Item| self.changed.contains(&it);
         let mut out = Vec::new();
+        if did(Item::KeyName)
+            && let Some(name) = &self.pending_name
+        {
+            out.push((
+                "Key name".into(),
+                format!("\"{name}\". Shown after you unplug the key and plug it back in."),
+                false,
+            ));
+        } else if f.rename_base.is_some() {
+            let shown = if f.name.is_empty() {
+                "the default name".to_string()
+            } else {
+                format!("\"{}\"", f.name)
+            };
+            out.push(("Key name".into(), format!("Not changed; {shown}."), false));
+        }
         if f.fido {
             let (text, warn) = if did(Item::FidoPin) {
                 ("Changed today.".to_string(), false)
@@ -816,6 +901,14 @@ impl SetupViewModel {
     pub(super) fn summary_text(&self) -> String {
         let f = self.facts.clone().unwrap_or_default();
         let mut s = String::from("Security key setup summary\n");
+        let name = if self.changed.contains(&Item::KeyName) {
+            self.pending_name.clone().unwrap_or_default()
+        } else {
+            f.name.clone()
+        };
+        if !name.is_empty() {
+            s.push_str(&format!("Key name: {name}\n"));
+        }
         if let Some(serial) = &f.serial {
             s.push_str(&format!("Key serial: {serial}\n"));
         }
