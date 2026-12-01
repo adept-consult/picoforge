@@ -71,6 +71,8 @@ pub trait FidoOperations {
     ) -> Result<(), PFError>;
     /// Retrieve the authenticator's ECDH P-256 public key for PIN token exchange.
     fn get_key_agreement(&self) -> Result<Value, PFError>;
+    /// Number of PIN attempts left before the FIDO PIN is blocked.
+    fn get_pin_retries(&self) -> Result<u8, PFError>;
     /// Derive a PIN token from the user-supplied PIN.
     fn get_pin_token(&self, pin: &str) -> Result<Vec<u8>, PFError>;
     /// Derive a PIN token scoped to specific permissions (e.g. credential management).
@@ -453,6 +455,30 @@ impl FidoOperations for HidTransport {
                 "Unexpected response for GetKeyAgreement".into(),
             ))
         }
+    }
+
+    /// Ask the authenticator how many PIN attempts remain (`getPinRetries`).
+    fn get_pin_retries(&self) -> Result<u8, PFError> {
+        let mut map = BTreeMap::new();
+        map.insert(
+            Value::Integer(ClientPinParam::PinUvAuthProtocol as i128),
+            Value::Integer(1),
+        );
+        map.insert(
+            Value::Integer(ClientPinParam::SubCommand as i128),
+            Value::Integer(ClientPinSubCommand::GetPinRetries as i128),
+        );
+        let mut payload = vec![CtapCommand::ClientPin as u8];
+        payload.extend(to_vec(&Value::Map(map)).map_err(|e| PFError::Io(e.to_string()))?);
+        let response = self.send_cbor(CTAPHID_CBOR, &payload)?;
+        let val: Value = from_slice(&response).map_err(|e| PFError::Io(e.to_string()))?;
+        if let Value::Map(m) = val
+            && let Some(Value::Integer(n)) =
+                m.get(&Value::Integer(ClientPinResponseParam::PinRetries as i128))
+        {
+            return Ok((*n).clamp(0, 255) as u8);
+        }
+        Err(PFError::Device("pinRetries not found in response".into()))
     }
 
     /// Obtain an encrypted PIN token using the standard getPinToken flow.

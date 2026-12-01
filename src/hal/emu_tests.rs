@@ -353,3 +353,77 @@ fn card_release_keeps_other_sessions() {
         &after[after.len().saturating_sub(2)..]
     );
 }
+
+/// The Setup wizard's PIV step on a factory-fresh applet. PINs follow the
+/// r5 PIN rules (no repeats or runs).
+#[test]
+fn card_setup_wizard_piv() {
+    if !enabled() {
+        return;
+    }
+    step("PIV reset to factory state", io::piv_reset());
+    let info = step("read PIV info", io::piv_read_info());
+    assert!(info.pin.as_ref().is_some_and(|r| r.is_default));
+    assert!(info.puk.as_ref().is_some_and(|r| r.is_default));
+    step(
+        "change PIN from default",
+        io::piv_change_pin(piv::DEFAULT_PIN.into(), "482916".into()),
+    );
+    step(
+        "change PUK from default",
+        io::piv_change_puk(piv::DEFAULT_PUK.into(), "73915284".into()),
+    );
+    let info = step("read PIV info after setup", io::piv_read_info());
+    assert!(info.pin.as_ref().is_some_and(|r| !r.is_default));
+    assert!(info.puk.as_ref().is_some_and(|r| !r.is_default));
+    assert!(
+        io::piv_change_pin("482916".into(), "121212".into()).is_err(),
+        "the firmware's PIN rules must refuse 121212"
+    );
+    step("PIV reset", io::piv_reset());
+}
+
+/// The Setup wizard's GnuPG and details steps.
+#[test]
+fn card_setup_wizard_openpgp() {
+    if !enabled() {
+        return;
+    }
+    step("OpenPGP reset to factory state", io::openpgp_reset());
+    step(
+        "change user PIN",
+        io::openpgp_change_user_pin("123456".into(), "482916".into()),
+    );
+    step(
+        "change admin PIN",
+        io::openpgp_change_admin_pin("12345678".into(), "48291673".into()),
+    );
+    step(
+        "set reset code with the new admin PIN",
+        io::openpgp_set_reset_code("48291673".into(), "93718264".into()),
+    );
+    step(
+        "set cardholder details",
+        io::openpgp_set_cardholder(
+            "48291673".into(),
+            "Lovelace<<Ada".into(),
+            "ada@example.org".into(),
+            "https://example.org/ada.asc".into(),
+            String::new(),
+            0x39,
+        ),
+    );
+    let info = step("read OpenPGP info", io::openpgp_read_info());
+    assert_eq!(info.name, "Lovelace<<Ada");
+    assert_eq!(info.login, "ada@example.org");
+    assert_eq!(info.url, "https://example.org/ada.asc");
+    assert_eq!(
+        (info.pw1_retries, info.rc_retries, info.pw3_retries),
+        (3, 3, 3)
+    );
+    assert!(
+        io::openpgp_change_user_pin("482916".into(), "123456".into()).is_err(),
+        "the firmware's PIN rules must refuse 123456"
+    );
+    step("OpenPGP reset", io::openpgp_reset());
+}

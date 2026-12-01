@@ -14,7 +14,8 @@ use crate::ui::screens::{
     backup::BackupViewModel, config::ConfigViewModel, home::HomeViewModel, lock::LockViewModel,
     offboard::OffboardEvent, offboard::OffboardViewModel, openpgp::OpenPgpEvent,
     openpgp::OpenPgpViewModel, passkeys::PasskeysEvent, passkeys::PasskeysViewModel, piv::PivEvent,
-    piv::PivViewModel, security::SecurityViewModel, slots::SlotsEvent, slots::SlotsViewModel,
+    piv::PivViewModel, setup::SetupEvent, setup::SetupViewModel, slots::SlotsEvent,
+    slots::SlotsViewModel,
 };
 use gpui_kit::component::{
     ActiveTheme, Icon, TitleBar, WindowExt, h_flex, scroll::ScrollableElement, v_flex,
@@ -32,9 +33,9 @@ pub struct AppModels {
 /// Lazy-initialisation registry for screen view-models. Each field is `None`
 /// until its screen is navigated to, then created via `get_or_insert_with`.
 pub struct ViewModelStore {
+    pub setup: Option<Entity<SetupViewModel>>,
     pub home: Option<Entity<HomeViewModel>>,
     pub about: Option<Entity<AboutViewModel>>,
-    pub security: Option<Entity<SecurityViewModel>>,
     pub passkeys: Option<Entity<PasskeysViewModel>>,
     pub accounts: Option<Entity<AccountsViewModel>>,
     pub slots: Option<Entity<SlotsViewModel>>,
@@ -52,9 +53,9 @@ impl ViewModelStore {
     /// Create an empty view-model store.
     pub fn new() -> Self {
         Self {
+            setup: None,
             home: None,
             about: None,
-            security: None,
             passkeys: None,
             accounts: None,
             slots: None,
@@ -73,6 +74,7 @@ impl ViewModelStore {
 /// Which screen is currently displayed in the content area.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Destination {
+    Setup,
     Home,
     Passkeys,
     Accounts,
@@ -85,7 +87,6 @@ pub enum Destination {
     Attestation,
     Offboard,
     Configuration,
-    Security,
     About,
 }
 
@@ -104,7 +105,7 @@ impl ApplicationRoot {
     /// Creates the root and initializes the shared device and sidebar models.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let device = cx.new(|_| DeviceRepo::new());
-        let sidebar = cx.new(|_| AppSidebar::new(Destination::Home, device.clone()));
+        let sidebar = cx.new(|_| AppSidebar::new(Destination::Setup, device.clone()));
 
         // Keep screens in sync and prompt when the supported-key inventory changes.
         cx.subscribe_in(
@@ -165,7 +166,7 @@ impl ApplicationRoot {
             models: AppModels {
                 device: device.clone(),
             },
-            active_destination: Destination::Home,
+            active_destination: Destination::Setup,
             views_store: ViewModelStore::new(),
             sidebar,
             focus_handle: cx.focus_handle(),
@@ -282,78 +283,90 @@ impl Render for ApplicationRoot {
                 .child(device_switcher),
         );
 
-        let content_area = v_flex()
-            .track_focus(&self.focus_handle)
-            .key_context("ApplicationRoot")
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.sidebar.update(cx, |s, cx| {
-                    s.collapsed = !s.collapsed;
-                    cx.notify();
-                });
-            }))
-            .min_h(px(0.))
-            .min_w(px(0.))
-            .overflow_y_scrollbar()
-            .flex_grow(1.0)
-            .bg(cx.theme().background)
-            .child(match self.active_destination {
-                Destination::Home => {
-                    let view = self.views_store.home.get_or_insert_with(|| {
-                        cx.new(|cx| HomeViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Passkeys => {
-                    let view = self.views_store.passkeys.get_or_insert_with(|| {
-                        let view = cx.new(|cx| PasskeysViewModel::new(window, cx, &self.models));
-                        cx.subscribe_in(
-                            &view,
-                            window,
-                            |_, _, event: &PasskeysEvent, window, cx| match event {
-                                PasskeysEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
-                                }
-                            },
-                        )
-                        .detach();
-                        view
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Accounts => {
-                    let view = self.views_store.accounts.get_or_insert_with(|| {
-                        let view = cx.new(|cx| AccountsViewModel::new(window, cx, &self.models));
-                        cx.subscribe_in(
-                            &view,
-                            window,
-                            |_, _, event: &AccountsEvent, window, cx| match event {
-                                AccountsEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
-                                }
-                            },
-                        )
-                        .detach();
-                        view
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Slots => {
-                    let view = self.views_store.slots.get_or_insert_with(|| {
-                        let view = cx.new(|cx| SlotsViewModel::new(window, cx, &self.models));
-                        cx.subscribe_in(&view, window, |_, _, event: &SlotsEvent, window, cx| {
-                            match event {
-                                SlotsEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
-                                }
+        let screen = match self.active_destination {
+            Destination::Setup => {
+                let view = self.views_store.setup.get_or_insert_with(|| {
+                    let view = cx.new(|cx| SetupViewModel::new(window, cx, &self.models));
+                    let sidebar = self.sidebar.clone();
+                    cx.subscribe_in(
+                        &view,
+                        window,
+                        move |_, _, event: &SetupEvent, window, cx| match event {
+                            SetupEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
                             }
-                        })
-                        .detach();
-                        view
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Piv => {
-                    let view = self.views_store.piv.get_or_insert_with(|| {
+                            SetupEvent::ShowAdvanced => {
+                                sidebar.update(cx, |s, cx| {
+                                    s.set_advanced(true);
+                                    s.collapsed = false;
+                                    cx.notify();
+                                });
+                                window.push_notification(
+                                    "Advanced tools are now listed in the sidebar.".to_string(),
+                                    cx,
+                                );
+                            }
+                        },
+                    )
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Home => {
+                let view = self.views_store.home.get_or_insert_with(|| {
+                    cx.new(|cx| HomeViewModel::new(window, cx, &self.models))
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Passkeys => {
+                let view = self.views_store.passkeys.get_or_insert_with(|| {
+                    let view = cx.new(|cx| PasskeysViewModel::new(window, cx, &self.models));
+                    cx.subscribe_in(&view, window, |_, _, event: &PasskeysEvent, window, cx| {
+                        match event {
+                            PasskeysEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
+                            }
+                        }
+                    })
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Accounts => {
+                let view = self.views_store.accounts.get_or_insert_with(|| {
+                    let view = cx.new(|cx| AccountsViewModel::new(window, cx, &self.models));
+                    cx.subscribe_in(&view, window, |_, _, event: &AccountsEvent, window, cx| {
+                        match event {
+                            AccountsEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
+                            }
+                        }
+                    })
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Slots => {
+                let view = self.views_store.slots.get_or_insert_with(|| {
+                    let view = cx.new(|cx| SlotsViewModel::new(window, cx, &self.models));
+                    cx.subscribe_in(&view, window, |_, _, event: &SlotsEvent, window, cx| {
+                        match event {
+                            SlotsEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
+                            }
+                        }
+                    })
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Piv => {
+                let view =
+                    self.views_store.piv.get_or_insert_with(|| {
                         let view = cx.new(|cx| PivViewModel::new(window, cx, &self.models));
                         cx.subscribe_in(&view, window, |_, _, event: &PivEvent, window, cx| {
                             match event {
@@ -365,97 +378,112 @@ impl Render for ApplicationRoot {
                         .detach();
                         view
                     });
-                    view.clone().into_any_element()
-                }
-                Destination::OpenPgp => {
-                    let view = self.views_store.openpgp.get_or_insert_with(|| {
-                        let view = cx.new(|cx| OpenPgpViewModel::new(window, cx, &self.models));
-                        cx.subscribe_in(&view, window, |_, _, event: &OpenPgpEvent, window, cx| {
-                            match event {
-                                OpenPgpEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
-                                }
+                view.clone().into_any_element()
+            }
+            Destination::OpenPgp => {
+                let view = self.views_store.openpgp.get_or_insert_with(|| {
+                    let view = cx.new(|cx| OpenPgpViewModel::new(window, cx, &self.models));
+                    cx.subscribe_in(&view, window, |_, _, event: &OpenPgpEvent, window, cx| {
+                        match event {
+                            OpenPgpEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
                             }
-                        })
-                        .detach();
-                        view
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Audit => {
-                    let view = self.views_store.audit.get_or_insert_with(|| {
-                        cx.new(|cx| AuditViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Backup => {
-                    let view = self.views_store.backup.get_or_insert_with(|| {
-                        cx.new(|cx| BackupViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Lock => {
-                    let view = self.views_store.lock.get_or_insert_with(|| {
-                        cx.new(|cx| LockViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Attestation => {
-                    let view = self.views_store.attestation.get_or_insert_with(|| {
-                        let view = cx.new(|cx| AttestationViewModel::new(window, cx, &self.models));
-                        cx.subscribe_in(
-                            &view,
-                            window,
-                            |_, _, event: &AttestationEvent, window, cx| match event {
-                                AttestationEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
-                                }
-                            },
-                        )
-                        .detach();
-                        view
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Offboard => {
-                    let view = self.views_store.offboard.get_or_insert_with(|| {
-                        let view = cx.new(|cx| OffboardViewModel::new(window, cx, &self.models));
-                        cx.subscribe_in(
-                            &view,
-                            window,
-                            |_, _, event: &OffboardEvent, window, cx| match event {
-                                OffboardEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
-                                }
-                            },
-                        )
-                        .detach();
-                        view
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Configuration => {
-                    let view = self.views_store.config.get_or_insert_with(|| {
-                        cx.new(|cx| ConfigViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::Security => {
-                    let view = self.views_store.security.get_or_insert_with(|| {
-                        cx.new(|cx| SecurityViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-                Destination::About => {
-                    let view = self.views_store.about.get_or_insert_with(|| {
-                        cx.new(|cx| AboutViewModel::new(window, cx, &self.models))
-                    });
-                    view.clone().into_any_element()
-                }
-            });
+                        }
+                    })
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Audit => {
+                let view = self.views_store.audit.get_or_insert_with(|| {
+                    cx.new(|cx| AuditViewModel::new(window, cx, &self.models))
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Backup => {
+                let view = self.views_store.backup.get_or_insert_with(|| {
+                    cx.new(|cx| BackupViewModel::new(window, cx, &self.models))
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Lock => {
+                let view = self.views_store.lock.get_or_insert_with(|| {
+                    cx.new(|cx| LockViewModel::new(window, cx, &self.models))
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Attestation => {
+                let view = self.views_store.attestation.get_or_insert_with(|| {
+                    let view = cx.new(|cx| AttestationViewModel::new(window, cx, &self.models));
+                    cx.subscribe_in(
+                        &view,
+                        window,
+                        |_, _, event: &AttestationEvent, window, cx| match event {
+                            AttestationEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
+                            }
+                        },
+                    )
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Offboard => {
+                let view = self.views_store.offboard.get_or_insert_with(|| {
+                    let view = cx.new(|cx| OffboardViewModel::new(window, cx, &self.models));
+                    cx.subscribe_in(&view, window, |_, _, event: &OffboardEvent, window, cx| {
+                        match event {
+                            OffboardEvent::Notification(msg) => {
+                                window.push_notification(msg.to_string(), cx);
+                            }
+                        }
+                    })
+                    .detach();
+                    view
+                });
+                view.clone().into_any_element()
+            }
+            Destination::Configuration => {
+                let view = self.views_store.config.get_or_insert_with(|| {
+                    cx.new(|cx| ConfigViewModel::new(window, cx, &self.models))
+                });
+                view.clone().into_any_element()
+            }
+            Destination::About => {
+                let view = self.views_store.about.get_or_insert_with(|| {
+                    cx.new(|cx| AboutViewModel::new(window, cx, &self.models))
+                });
+                view.clone().into_any_element()
+            }
+        };
+
+        let content_base = v_flex()
+            .track_focus(&self.focus_handle)
+            .key_context("ApplicationRoot")
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.sidebar.update(cx, |s, cx| {
+                    s.collapsed = !s.collapsed;
+                    cx.notify();
+                });
+            }))
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .flex_grow(1.0)
+            .bg(cx.theme().background);
+        // The setup wizard scrolls itself so each step can open at the top.
+        let content_area = if self.active_destination == Destination::Setup {
+            content_base.child(screen).into_any_element()
+        } else {
+            content_base
+                .overflow_y_scrollbar()
+                .child(screen)
+                .into_any_element()
+        };
 
         #[cfg(target_os = "macos")]
-        let content_column = content_area;
+        let content_column = v_flex().size_full().child(content_area);
         #[cfg(not(target_os = "macos"))]
         let content_column = v_flex().size_full().child(title_bar).child(content_area);
 

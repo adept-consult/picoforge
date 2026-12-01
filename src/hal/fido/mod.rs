@@ -454,6 +454,13 @@ pub(crate) fn change_fido_pin(
     }
 }
 
+/// How many FIDO PIN attempts remain before the PIN is blocked.
+pub(crate) fn get_fido_pin_retries() -> Result<u8, String> {
+    let transport =
+        HidTransport::open().map_err(|e| format!("Could not open HID transport: {}", e))?;
+    transport.get_pin_retries().map_err(|e| e.to_string())
+}
+
 pub(crate) fn set_min_pin_length(
     current_pin: String,
     min_pin_length: u8,

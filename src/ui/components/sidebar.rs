@@ -32,6 +32,9 @@ pub struct AppSidebar {
     current_width: Pixels,
     active_destination: Destination,
     device: Entity<DeviceRepo>,
+    /// Show every PicoForge tool. Off by default: the sidebar then lists only
+    /// the setup wizard, key status and About.
+    advanced: bool,
 }
 
 impl AppSidebar {
@@ -42,6 +45,7 @@ impl AppSidebar {
             current_width: px(255.),
             active_destination,
             device,
+            advanced: false,
         }
     }
 
@@ -58,6 +62,36 @@ impl AppSidebar {
     /// Whether the sidebar toggle button is being hovered.
     pub fn toggle_hovered(&self) -> bool {
         self.toggle_hovered
+    }
+
+    /// Show or hide the advanced tools.
+    pub fn set_advanced(&mut self, on: bool) {
+        self.advanced = on;
+    }
+
+    /// Screens listed in simple mode.
+    fn simple_destination(dest: Destination) -> bool {
+        matches!(
+            dest,
+            Destination::Setup | Destination::Home | Destination::About
+        )
+    }
+
+    fn advanced_toggle(&self, cx: &mut Context<Self>) -> SidebarMenuItem {
+        let (label, icon) = if self.advanced {
+            ("Hide advanced tools", "icons/chevron-up.svg")
+        } else {
+            ("Show advanced tools", "icons/settings-2.svg")
+        };
+        SidebarMenuItem::new(label)
+            .icon(Icon::default().path(icon))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                if !this.advanced && !Self::simple_destination(this.active_destination) {
+                    cx.emit(SidebarEvent::Navigate(Destination::Setup));
+                }
+                cx.notify();
+            }))
     }
 
     /// Update which nav item is highlighted.
@@ -177,103 +211,114 @@ impl Render for AppSidebar {
                 SidebarMenu::new()
             }
         };
-        let nav_sidebar = Sidebar::new("navigation")
+        let base = Sidebar::new("navigation")
             .side(Side::Left)
             .collapsed(nav_collapsed)
             .collapsible(SidebarCollapsible::Icon)
             .w_full()
             .bg(sidebar_bg)
-            .border_0()
-            // Grouped so the panel reads as sections, not one long list: the
-            // device overview, the credential applets, RS-Key's protection
-            // features, then device-wide system actions (Offboard sits just
-            // above About as a bottom-of-list decommission action).
-            .child(
-                SidebarGroup::new("Device").child(menu().child(self.menu_item(
+            .border_0();
+        let start_group = SidebarGroup::new("Start").child(
+            menu()
+                .child(self.menu_item(
                     cx,
-                    "Home",
-                    "icons/house.svg",
-                    Destination::Home,
-                ))),
+                    "Set up key",
+                    "icons/circle-check.svg",
+                    Destination::Setup,
+                ))
+                .child(self.menu_item(cx, "Key status", "icons/house.svg", Destination::Home)),
+        );
+        let nav_sidebar = if !self.advanced {
+            base.child(start_group).child(
+                SidebarGroup::new("More").child(menu().child(self.advanced_toggle(cx)).child(
+                    self.menu_item_icon_name(cx, "About", IconName::Info, Destination::About),
+                )),
             )
-            .child(
-                SidebarGroup::new("Credentials").child(
-                    menu()
-                        .child(self.menu_item(
-                            cx,
-                            "Passkeys",
-                            "icons/key-round.svg",
-                            Destination::Passkeys,
-                        ))
-                        .child(self.menu_item(
-                            cx,
-                            "Accounts",
-                            "icons/users-round.svg",
-                            Destination::Accounts,
-                        ))
-                        .child(self.menu_item(
-                            cx,
-                            "Slots",
-                            "icons/touch-app.svg",
-                            Destination::Slots,
-                        ))
-                        .child(self.menu_item(cx, "PIV", "icons/shield.svg", Destination::Piv))
-                        .child(self.menu_item(
-                            cx,
-                            "OpenPGP",
-                            "icons/scroll-text.svg",
-                            Destination::OpenPgp,
-                        )),
-                ),
-            )
-            .child(
-                SidebarGroup::new("Protection").child(
-                    menu()
-                        .child(self.menu_item(
-                            cx,
-                            "Audit",
-                            "icons/book-open.svg",
-                            Destination::Audit,
-                        ))
-                        .child(self.menu_item(cx, "Backup", "icons/save.svg", Destination::Backup))
-                        .child(self.menu_item(cx, "Lock", "icons/lock.svg", Destination::Lock))
-                        .child(self.menu_item(
-                            cx,
-                            "Attestation",
-                            "icons/building-2.svg",
-                            Destination::Attestation,
-                        )),
-                ),
-            )
-            .child(
-                SidebarGroup::new("System").child(
-                    SidebarMenu::new()
-                        .child(self.menu_item(
-                            cx,
-                            "Configuration",
-                            "icons/settings.svg",
-                            Destination::Configuration,
-                        ))
-                        .child(self.menu_item(
-                            cx,
-                            "Security",
-                            "icons/shield-check.svg",
-                            Destination::Security,
-                        ))
-                        .child(self.menu_item(
-                            cx,
-                            "Offboard",
-                            "icons/trash-2.svg",
-                            Destination::Offboard,
-                        ))
-                        .child(self.menu_item_icon_name(
-                            cx,
-                            "About",
-                            IconName::Info,
-                            Destination::About,
-                        )),
-                ),
-            );
+        } else {
+            // Grouped so the panel reads as sections: setup and status, the
+            // credential applets, RS-Key's protection features, then device-wide
+            // system actions. The Secure Boot page is left out of this build:
+            // burning the vendor's boot key would stop custom firmware booting.
+            base.child(start_group)
+                .child(
+                    SidebarGroup::new("Credentials").child(
+                        menu()
+                            .child(self.menu_item(
+                                cx,
+                                "Passkeys",
+                                "icons/key-round.svg",
+                                Destination::Passkeys,
+                            ))
+                            .child(self.menu_item(
+                                cx,
+                                "Accounts",
+                                "icons/users-round.svg",
+                                Destination::Accounts,
+                            ))
+                            .child(self.menu_item(
+                                cx,
+                                "Slots",
+                                "icons/touch-app.svg",
+                                Destination::Slots,
+                            ))
+                            .child(self.menu_item(cx, "PIV", "icons/shield.svg", Destination::Piv))
+                            .child(self.menu_item(
+                                cx,
+                                "OpenPGP",
+                                "icons/scroll-text.svg",
+                                Destination::OpenPgp,
+                            )),
+                    ),
+                )
+                .child(
+                    SidebarGroup::new("Protection").child(
+                        menu()
+                            .child(self.menu_item(
+                                cx,
+                                "Audit",
+                                "icons/book-open.svg",
+                                Destination::Audit,
+                            ))
+                            .child(self.menu_item(
+                                cx,
+                                "Backup",
+                                "icons/save.svg",
+                                Destination::Backup,
+                            ))
+                            .child(self.menu_item(cx, "Lock", "icons/lock.svg", Destination::Lock))
+                            .child(self.menu_item(
+                                cx,
+                                "Attestation",
+                                "icons/building-2.svg",
+                                Destination::Attestation,
+                            )),
+                    ),
+                )
+                .child(
+                    SidebarGroup::new("System").child(
+                        SidebarMenu::new()
+                            .child(self.menu_item(
+                                cx,
+                                "Configuration",
+                                "icons/settings.svg",
+                                Destination::Configuration,
+                            ))
+                            .child(self.menu_item(
+                                cx,
+                                "Offboard",
+                                "icons/trash-2.svg",
+                                Destination::Offboard,
+                            ))
+                            .child(self.advanced_toggle(cx))
+                            .child(self.menu_item_icon_name(
+                                cx,
+                                "About",
+                                IconName::Info,
+                                Destination::About,
+                            )),
+                    ),
+                )
+        };
 
         // ── Footer (device status + refresh) ─────────────────────────
         let footer = v_flex()

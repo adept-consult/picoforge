@@ -24,7 +24,7 @@
 //!   [`ApplicationRoot`](app::ApplicationRoot) as the last child of `main-area`
 //!   so it paints on top of the content column.
 //!
-//! The screen modules cover Home, Passkeys, Configuration, Security, About,
+//! The screen modules cover Setup, Home, Passkeys, Configuration, About,
 //! Accounts (OATH), Slots (OTP), PIV, OpenPGP, Audit, Backup, Lock, Attestation,
 //! and Offboard. Most are split into:
 //! * `view_model.rs` — the reactive state machine (`Entity<T>`, `EventEmitter<T>`)
@@ -107,7 +107,7 @@
 //! │   └── tag.rs         # Tag/badge widgets
 //! ├── screens/           # 14 navigable screen modules
 //! │   ├── about/ accounts/ attestation/ audit/ backup/ config/ home/
-//! │   ├── lock/ offboard/ openpgp/ passkeys/ piv/ security/ slots/
+//! │   ├── lock/ offboard/ openpgp/ passkeys/ piv/ setup/ slots/
 //! │   └── most modules contain mod.rs, view.rs, and view_model.rs
 //! ```
 //!

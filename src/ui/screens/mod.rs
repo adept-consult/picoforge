@@ -12,5 +12,5 @@ pub mod offboard;
 pub mod openpgp;
 pub mod passkeys;
 pub mod piv;
-pub mod security;
+pub mod setup;
 pub mod slots;

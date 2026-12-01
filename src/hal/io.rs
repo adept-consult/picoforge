@@ -331,6 +331,11 @@ pub(crate) fn change_fido_pin(
     fido::change_fido_pin(current_pin, new_pin)
 }
 
+/// How many FIDO PIN attempts remain before the PIN is blocked.
+pub(crate) fn get_fido_pin_retries() -> Result<u8, String> {
+    fido::get_fido_pin_retries()
+}
+
 /// Set a new minimum PIN length on the authenticator.
 pub(crate) fn set_min_pin_length(
     current_pin: String,

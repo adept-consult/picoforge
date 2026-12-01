@@ -513,6 +513,10 @@ impl DeviceRepo {
         io::change_fido_pin(current, new)
     }
 
+    pub fn fido_pin_retries_blocking() -> Result<u8, String> {
+        io::get_fido_pin_retries()
+    }
+
     pub fn set_min_pin_length_blocking(pin: String, min_len: u8) -> Result<String, String> {
         io::set_min_pin_length(pin, min_len)
     }
