@@ -1,12 +1,16 @@
 name: "Fork Flatpak build"
 
 # Builds a Flatpak bundle of this branch with the project's own
-# .github/scripts/build_flatpak.sh and manifest, and keeps it as a downloadable
-# workflow artifact. Only runs on forks, never on librekeys/picoforge.
+# .github/scripts/build_flatpak.sh and manifest. Pushes keep it as a
+# downloadable workflow artifact; publishing a release also attaches the
+# bundle and its SHA-256 to that release. Only runs on forks, never on
+# librekeys/picoforge.
 on:
   push:
     branches:
       - pico-openpgp-piv
+  release:
+    types: [published]
   workflow_dispatch:
 
 jobs:
@@ -14,7 +18,7 @@ jobs:
     if: github.repository != 'librekeys/picoforge'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,17 +29,36 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder appstream
 
+      - name: Pick the version name
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.10.0-pico-openpgp-piv" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build Flatpak
         env:
-          version: "0.10.0-pico-openpgp-piv"
+          version: ${{ steps.ver.outputs.version }}
         run: |
           chmod +x .github/scripts/build_flatpak.sh
           ./.github/scripts/build_flatpak.sh ubuntu-latest
+          sha256sum *.flatpak > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v7
         with:
           name: picoforge-pico-openpgp-piv-flatpak-x86_64
-          path: "*.flatpak"
+          path: |
+            *.flatpak
+            SHA256SUMS
           if-no-files-found: error
           retention-days: 30
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" *.flatpak SHA256SUMS --clobber
