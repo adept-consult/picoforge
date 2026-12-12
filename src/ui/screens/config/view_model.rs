@@ -143,6 +143,8 @@ pub enum LedDriverType {
     PicoGpio = 1,
     PimoroniRgb = 2,
     Ws2812Neopixel = 3,
+    /// The Pico W / Pico 2 W LED, which hangs off the CYW43 wireless chip.
+    Cyw43 = 4,
     Esp32Neopixel = 5,
 }
 
@@ -152,6 +154,7 @@ impl LedDriverType {
             Self::PicoGpio => "Pico (Standard GPIO)".into(),
             Self::PimoroniRgb => "Pimoroni (RGB)".into(),
             Self::Ws2812Neopixel => "WS2812 (Neopixel)".into(),
+            Self::Cyw43 => "Pico W (wireless chip LED)".into(),
             Self::Esp32Neopixel => "ESP32 Neopixel".into(),
         }
     }
@@ -165,6 +168,7 @@ impl LedDriverType {
             Self::PicoGpio,
             Self::PimoroniRgb,
             Self::Ws2812Neopixel,
+            Self::Cyw43,
             Self::Esp32Neopixel,
         ]
     }
@@ -419,9 +423,9 @@ impl ConfigViewModel {
             LedDriverType::all()
                 .iter()
                 // RS-Key firmware only instantiates drivers 1..=3 (gpio / pimoroni /
-                // ws2812); ESP32 (5) is a different MCU it silently ignores, so don't
-                // offer it. The kept drivers are the prefix of `all()`, so the row
-                // indices `driver_row` / `apply_changes` compute stay aligned.
+                // ws2812), so the Pico W LED (4) and ESP32 (5) aren't offered for it.
+                // The kept drivers are the prefix of `all()`, so the row indices
+                // `driver_row` / `apply_changes` compute stay aligned.
                 .filter(|driver| !is_rskey || driver.value() <= 3)
                 .map(|driver| DriverSelectOption {
                     driver_type: Some(*driver),
@@ -1209,7 +1213,8 @@ mod tests {
         assert_eq!(ConfigViewModel::driver_row(Some(1)), 1); // PicoGpio
         assert_eq!(ConfigViewModel::driver_row(Some(2)), 2); // PimoroniRgb
         assert_eq!(ConfigViewModel::driver_row(Some(3)), 3); // Ws2812Neopixel
-        assert_eq!(ConfigViewModel::driver_row(Some(5)), 4); // Esp32Neopixel
+        assert_eq!(ConfigViewModel::driver_row(Some(4)), 4); // Cyw43 (Pico W)
+        assert_eq!(ConfigViewModel::driver_row(Some(5)), 5); // Esp32Neopixel
         // An unrecognised value falls back to the sentinel, never a bogus index.
         assert_eq!(ConfigViewModel::driver_row(Some(99)), 0);
     }
