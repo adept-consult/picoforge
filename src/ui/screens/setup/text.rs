@@ -72,6 +72,20 @@ pub fn friendly_error(e: &str) -> String {
     }
 }
 
+/// The welcome page's GnuPG line. The card reports tries left, never whether a
+/// PIN was changed, so say so instead of implying the PINs are set.
+pub(super) fn pgp_pin_status(p: &crate::hal::applets::openpgp::PgpInfo) -> String {
+    let mut t = format!(
+        "Tries left: PIN {}, admin PIN {}. The key can't tell whether these were \
+         changed; if you never changed them they are 123456 and 12345678.",
+        p.pw1_retries, p.pw3_retries
+    );
+    if !p.keys.iter().any(|k| k.present) {
+        t.push_str(" No GnuPG keys on the key yet.");
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,18 +163,4 @@ mod tests {
         assert!(friendly_error("Device returned CTAP Error: 0x34").contains("Unplug"));
         assert_eq!(friendly_error("something else"), "something else");
     }
-}
-
-/// The welcome page's GnuPG line. The card reports tries left, never whether a
-/// PIN was changed, so say so instead of implying the PINs are set.
-pub(super) fn pgp_pin_status(p: &crate::hal::applets::openpgp::PgpInfo) -> String {
-    let mut t = format!(
-        "Tries left: PIN {}, admin PIN {}. The key can't tell whether these were \
-         changed; if you never changed them they are 123456 and 12345678.",
-        p.pw1_retries, p.pw3_retries
-    );
-    if !p.keys.iter().any(|k| k.present) {
-        t.push_str(" No GnuPG keys on the key yet.");
-    }
-    t
 }
