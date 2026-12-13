@@ -86,6 +86,50 @@ pub(super) fn pgp_pin_status(p: &crate::hal::applets::openpgp::PgpInfo) -> Strin
     t
 }
 
+/// Seconds the key waits for a button press once setup turns that on.
+pub const SETUP_TOUCH_TIMEOUT: u8 = 15;
+
+/// True when the key doesn't ask for a button press. Pico Keys firmware only
+/// waits for the button once a touch timeout is stored; with none (or 0) it
+/// approves every request on its own.
+pub fn needs_touch_timeout(touch_timeout: Option<u8>) -> bool {
+    matches!(touch_timeout, None | Some(0))
+}
+
+/// The Welcome page's line about the button: (text, needs attention).
+pub fn button_press_status(touch_timeout: Option<u8>) -> (String, bool) {
+    match touch_timeout {
+        Some(t) if t > 0 => (
+            format!("Required: you have {t} seconds to press it."),
+            false,
+        ),
+        _ => (
+            format!(
+                "Not required yet, so anything that knows your passkey PIN can use the key \
+                 without you touching it. Starting setup turns it on ({SETUP_TOUCH_TIMEOUT} \
+                 seconds to press). The key asks you to press its button to accept the change."
+            ),
+            true,
+        ),
+    }
+}
+
+/// The summary's line about the button when setup didn't change it.
+pub fn button_press_line(touch_timeout: Option<u8>) -> (String, String, bool) {
+    match touch_timeout {
+        Some(t) if t > 0 => (
+            "Button press".into(),
+            format!("Required ({t} seconds to press)."),
+            false,
+        ),
+        _ => (
+            "Button press".into(),
+            "Not required. Turn it on under Advanced tools → Configuration → Touch timeout.".into(),
+            true,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +155,17 @@ mod tests {
                 touch: false,
             }],
         }
+    }
+
+    #[test]
+    fn button_press_needs_a_stored_timeout() {
+        assert!(needs_touch_timeout(None));
+        assert!(needs_touch_timeout(Some(0)));
+        assert!(!needs_touch_timeout(Some(15)));
+        assert!(button_press_status(None).1);
+        assert!(!button_press_status(Some(30)).1);
+        assert!(button_press_status(Some(30)).0.contains("30 seconds"));
+        assert!(button_press_line(Some(0)).2);
     }
 
     #[test]

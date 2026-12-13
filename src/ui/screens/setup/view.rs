@@ -1,6 +1,6 @@
 //! Setup screen rendering: one page per step, plain language throughout.
 
-use super::text::pgp_pin_status;
+use super::text::{button_press_status, pgp_pin_status};
 use super::view_model::{SetupViewModel, Step, recovery_notes};
 use crate::ui::components::page_view::PageView;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -164,6 +164,10 @@ impl SetupViewModel {
                      unplug the key and plug it back in.",
                     theme,
                 ));
+        }
+        if let Some(base) = &f.rename_base {
+            let (t, w) = button_press_status(base.touch_timeout);
+            card = card.child(status_row("Button press".into(), t, w, theme));
         }
         if f.fido {
             let (t, w) = match (f.fido_pin_set, f.fido_retries) {

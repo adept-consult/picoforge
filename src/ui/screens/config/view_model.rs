@@ -369,10 +369,8 @@ impl ConfigViewModel {
             .and_then(|c| c.effective_led_gpio)
             .map(|g| format!("Firmware default (GPIO {g})"))
             .unwrap_or_else(|| "Firmware default".to_string());
-        let touch_placeholder = config
-            .and_then(|c| c.effective_touch_timeout)
-            .map(|t| format!("Firmware default ({t}s)"))
-            .unwrap_or_else(|| "Firmware default (30s)".to_string());
+        let touch_placeholder =
+            touch_timeout_placeholder(config.and_then(|c| c.effective_touch_timeout));
         let default_driver_label = config
             .and_then(|c| c.effective_led_driver)
             .and_then(|d| {
@@ -1199,9 +1197,35 @@ impl ConfigViewModel {
     }
 }
 
+/// Placeholder for an empty Touch timeout field. Pico Keys firmware only
+/// waits for the button once a timeout is stored, so "not set" must not read
+/// as if the key asks for a press.
+fn touch_timeout_placeholder(effective: Option<u8>) -> String {
+    match effective {
+        Some(t) if t > 0 => format!("Firmware default ({t}s)"),
+        _ => "Not set: the key doesn't ask for a button press".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::ConfigViewModel;
+
+    #[test]
+    fn touch_placeholder_never_claims_a_press_is_required() {
+        assert_eq!(
+            super::touch_timeout_placeholder(None),
+            "Not set: the key doesn't ask for a button press"
+        );
+        assert_eq!(
+            super::touch_timeout_placeholder(Some(0)),
+            "Not set: the key doesn't ask for a button press"
+        );
+        assert_eq!(
+            super::touch_timeout_placeholder(Some(30)),
+            "Firmware default (30s)"
+        );
+    }
 
     #[test]
     fn driver_row_maps_none_to_sentinel_and_drivers_after() {

@@ -7,7 +7,10 @@
 //! the key changes; the summary at the end never contains them.
 
 use super::pin_rules::{PinKind, check_new};
-use super::text::{cardholder_name, check_key_name, friendly_error, split_cardholder_name};
+use super::text::{
+    SETUP_TOUCH_TIMEOUT, button_press_line, cardholder_name, check_key_name, friendly_error,
+    needs_touch_timeout, split_cardholder_name,
+};
 use crate::ui::app::AppModels;
 use crate::ui::models::device::{
     AppConfigInput, DeviceEvent, DeviceMethod, DeviceRepo, USB_CAP_OPENPGP, USB_CAP_PIV, openpgp,
@@ -44,6 +47,7 @@ impl Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     KeyName,
+    ButtonPress,
     FidoPin,
     PgpUser,
     PgpAdmin,
@@ -226,6 +230,8 @@ pub struct SetupViewModel {
     admin_pin: Option<String>,
     /// The name being given to the key on the first page.
     pending_name: Option<String>,
+    /// The Welcome write also turns on "press the button to confirm".
+    pending_button: bool,
     /// Bumped on every restart so the pages' scroll positions start fresh.
     pub(super) run: u32,
     _read_task: Option<Task<()>>,
@@ -269,6 +275,7 @@ impl SetupViewModel {
             changed: Vec::new(),
             admin_pin: None,
             pending_name: None,
+            pending_button: false,
             run: 0,
             _read_task: None,
             _op_task: None,
@@ -463,6 +470,7 @@ impl SetupViewModel {
         self.changed.clear();
         self.admin_pin = None;
         self.pending_name = None;
+        self.pending_button = false;
         self.step = Step::Welcome;
         self.error = None;
         self.error_detail = None;
@@ -493,7 +501,7 @@ impl SetupViewModel {
                     return;
                 }
                 self.changed.clear();
-                self.plan_name(cx)
+                self.plan_key_settings(cx)
             }
             Step::Fido => self.plan_fido(cx),
             Step::OpenPgp => self.plan_pgp(cx),
@@ -517,22 +525,44 @@ impl SetupViewModel {
         input.read(cx).text().to_string()
     }
 
-    fn plan_name(&mut self, cx: &App) -> Result<Vec<Op>, String> {
+    /// The Welcome page's one settings write: the new name, and the touch
+    /// timeout if the key doesn't ask for a button press yet. Both go in a
+    /// single write so the key asks for one press, not two.
+    fn plan_key_settings(&mut self, cx: &App) -> Result<Vec<Op>, String> {
         let name = Self::text(&self.inputs.key_name, cx).trim().to_string();
         let facts = self.facts.clone().unwrap_or_default();
-        if name.is_empty() || name == facts.name {
+        let rename = !name.is_empty() && name != facts.name;
+        let Some(mut cfg) = facts.rename_base else {
+            if rename {
+                return Err(
+                    "This key can't be renamed over this connection. Use Advanced tools → Configuration."
+                        .into(),
+                );
+            }
+            return Ok(vec![]);
+        };
+        let button = needs_touch_timeout(cfg.touch_timeout);
+        if !rename && !button {
             return Ok(vec![]);
         }
-        check_key_name(&name)?;
-        let Some(mut cfg) = facts.rename_base else {
-            return Err(
-                "This key can't be renamed over this connection. Use Advanced tools → Configuration."
-                    .into(),
-            );
+        if rename {
+            check_key_name(&name)?;
+            cfg.product_name = Some(name.clone());
+            self.pending_name = Some(name);
+        } else if !facts.name.is_empty() {
+            // A settings write replaces them all: keep the current name.
+            cfg.product_name = Some(facts.name.clone());
+        }
+        if button {
+            cfg.touch_timeout = Some(SETUP_TOUCH_TIMEOUT);
+        }
+        self.pending_button = button;
+        let (item, label) = if rename {
+            (Item::KeyName, "Key name")
+        } else {
+            (Item::ButtonPress, "Button press")
         };
-        cfg.product_name = Some(name.clone());
-        self.pending_name = Some(name);
-        Ok(vec![Op::new(Item::KeyName, "Key name", move || {
+        Ok(vec![Op::new(item, label, move || {
             DeviceRepo::write_all_config_blocking(DeviceMethod::Rescue, Some(cfg), None, None, None)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
@@ -762,7 +792,11 @@ impl SetupViewModel {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                for item in &done {
+                let mut done_items = done.clone();
+                if this.pending_button && done.contains(&Item::KeyName) {
+                    done_items.push(Item::ButtonPress);
+                }
+                for item in &done_items {
                     if !this.changed.contains(item) {
                         this.changed.push(*item);
                     }
@@ -786,7 +820,7 @@ impl SetupViewModel {
                         if !ok.is_empty() {
                             msg.push_str(&format!("Saved: {}. ", ok.join(", ")));
                         }
-                        let why = if label == "Key name"
+                        let why = if (label == "Key name" || label == "Button press")
                             && e.contains("Conditions of use not satisfied")
                         {
                             "the key wasn't confirmed. Press the button on the key when it \
@@ -828,6 +862,18 @@ impl SetupViewModel {
                 format!("\"{}\"", f.name)
             };
             out.push(("Key name".into(), format!("Not changed; {shown}."), false));
+        }
+        if did(Item::ButtonPress) {
+            out.push((
+                "Button press".into(),
+                format!(
+                    "Turned on. The key now waits up to {SETUP_TOUCH_TIMEOUT} seconds for you to \
+                     press its button before it signs in or makes a passkey."
+                ),
+                false,
+            ));
+        } else if let Some(base) = &f.rename_base {
+            out.push(button_press_line(base.touch_timeout));
         }
         if f.fido {
             let (text, warn) = if did(Item::FidoPin) {
