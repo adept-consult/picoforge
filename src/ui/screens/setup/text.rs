@@ -76,6 +76,40 @@ pub fn friendly_error(e: &str) -> String {
 mod tests {
     use super::*;
 
+    fn pgp(pw1: u8, pw3: u8, with_key: bool) -> crate::hal::applets::openpgp::PgpInfo {
+        use crate::hal::applets::openpgp::{PgpInfo, PgpKey, PgpSlot};
+        PgpInfo {
+            version: [3, 4, 0],
+            serial: 0,
+            name: String::new(),
+            login: String::new(),
+            url: String::new(),
+            lang: String::new(),
+            sex: 0x39,
+            pw1_retries: pw1,
+            rc_retries: 0,
+            pw3_retries: pw3,
+            keys: vec![PgpKey {
+                slot: PgpSlot::Sig,
+                present: with_key,
+                algo: String::new(),
+                fingerprint: String::new(),
+                touch: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn pgp_pin_status_never_claims_pins_are_set() {
+        let blank = pgp_pin_status(&pgp(3, 3, false));
+        assert!(blank.starts_with("Tries left: PIN 3, admin PIN 3."));
+        assert!(blank.contains("123456 and 12345678"));
+        assert!(blank.ends_with("No GnuPG keys on the key yet."));
+        let used = pgp_pin_status(&pgp(2, 3, true));
+        assert!(used.starts_with("Tries left: PIN 2, admin PIN 3."));
+        assert!(!used.contains("No GnuPG keys"));
+    }
+
     #[test]
     fn cardholder_name_round_trip() {
         assert_eq!(cardholder_name("Ada", "Lovelace"), "Lovelace<<Ada");
@@ -115,4 +149,18 @@ mod tests {
         assert!(friendly_error("Device returned CTAP Error: 0x34").contains("Unplug"));
         assert_eq!(friendly_error("something else"), "something else");
     }
+}
+
+/// The welcome page's GnuPG line. The card reports tries left, never whether a
+/// PIN was changed, so say so instead of implying the PINs are set.
+pub(super) fn pgp_pin_status(p: &crate::hal::applets::openpgp::PgpInfo) -> String {
+    let mut t = format!(
+        "Tries left: PIN {}, admin PIN {}. The key can't tell whether these were \
+         changed; if you never changed them they are 123456 and 12345678.",
+        p.pw1_retries, p.pw3_retries
+    );
+    if !p.keys.iter().any(|k| k.present) {
+        t.push_str(" No GnuPG keys on the key yet.");
+    }
+    t
 }

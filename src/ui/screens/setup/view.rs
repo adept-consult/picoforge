@@ -1,6 +1,7 @@
 //! Setup screen rendering: one page per step, plain language throughout.
 
 use super::view_model::{SetupViewModel, Step, recovery_notes};
+use super::text::pgp_pin_status;
 use crate::ui::components::page_view::PageView;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -53,6 +54,26 @@ fn status_row(heading: String, text: String, warn: bool, theme: &Theme) -> Div {
                     "icons/circle-check.svg"
                 })
                 .text_color(rgb(if warn { WARN } else { OK })),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().text_sm().font_medium().child(heading))
+                .child(para(text, theme)),
+        )
+}
+
+/// A status row for facts that are neither good nor bad: neutral info icon.
+fn info_row(heading: String, text: String, theme: &Theme) -> Div {
+    h_flex()
+        .gap_3()
+        .items_start()
+        .child(
+            Icon::default()
+                .path("icons/info.svg")
+                .text_color(theme.muted_foreground),
         )
         .child(
             v_flex()
@@ -153,18 +174,25 @@ impl SetupViewModel {
             card = card.child(status_row("Passkey PIN".into(), t, w, theme));
         }
         if f.pgp_available {
-            let t = match &f.pgp {
-                Some(p) => format!(
-                    "PIN tries left: {} · admin PIN tries left: {}",
-                    p.pw1_retries, p.pw3_retries
+            // A tick here read as "PINs are set", but OpenPGP cards can't say
+            // whether a PIN still has its factory value. Only lost tries are a
+            // real warning; otherwise show the facts with a neutral icon.
+            card = card.child(match &f.pgp {
+                None => status_row(
+                    "GnuPG PINs".into(),
+                    "Couldn't read the GnuPG part of the key.".into(),
+                    true,
+                    theme,
                 ),
-                None => "Couldn't read the GnuPG part of the key.".into(),
-            };
-            let w = f
-                .pgp
-                .as_ref()
-                .is_none_or(|p| p.pw1_retries < 3 || p.pw3_retries < 3);
-            card = card.child(status_row("GnuPG PINs".into(), t, w, theme));
+                Some(p) => {
+                    let text = pgp_pin_status(p);
+                    if p.pw1_retries < 3 || p.pw3_retries < 3 {
+                        status_row("GnuPG PINs".into(), text, true, theme)
+                    } else {
+                        info_row("GnuPG PINs".into(), text, theme)
+                    }
+                }
+            });
         }
         if f.piv_available {
             let pin = if f.piv_pin_default() {
