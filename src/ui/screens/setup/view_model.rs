@@ -216,6 +216,8 @@ pub struct SetupViewModel {
     pub(super) busy: bool,
     /// Why the last attempt on this page failed.
     pub(super) error: Option<String>,
+    /// The key's own error text behind `error`, for "Copy".
+    pub(super) error_detail: Option<String>,
     pub(super) inputs: Inputs,
     /// What changed during this run of the wizard.
     pub(super) changed: Vec<Item>,
@@ -245,6 +247,7 @@ impl SetupViewModel {
                 this.step = Step::Welcome;
                 this.changed.clear();
                 this.error = None;
+                this.error_detail = None;
                 this.admin_pin = None;
                 this.facts = None;
             }
@@ -261,6 +264,7 @@ impl SetupViewModel {
             reading: false,
             busy: false,
             error: None,
+            error_detail: None,
             inputs: Inputs::new(window, cx),
             changed: Vec::new(),
             admin_pin: None,
@@ -426,6 +430,7 @@ impl SetupViewModel {
     fn go_to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.step = step;
         self.error = None;
+        self.error_detail = None;
         if step == Step::Details {
             self.prefill_details_now(window, cx);
         }
@@ -460,6 +465,7 @@ impl SetupViewModel {
         self.pending_name = None;
         self.step = Step::Welcome;
         self.error = None;
+        self.error_detail = None;
         self.run += 1;
         self.read_facts(cx);
         cx.notify();
@@ -480,6 +486,7 @@ impl SetupViewModel {
             return;
         }
         self.error = None;
+        self.error_detail = None;
         let planned = match self.step {
             Step::Welcome => {
                 if self.facts.is_none() {
@@ -789,6 +796,7 @@ impl SetupViewModel {
                             friendly_error(&e)
                         };
                         msg.push_str(&format!("{label}: {why}"));
+                        this.error_detail = (why != e).then(|| e.clone());
                         this.error = Some(msg);
                     }
                 }
@@ -922,6 +930,23 @@ impl SetupViewModel {
         }
         s.push_str("\nThis summary never contains your PINs. Keep them somewhere safe.\n");
         s
+    }
+
+    /// The error box's text for the clipboard: what was shown, plus the key's
+    /// own wording when that was replaced by a plainer explanation.
+    pub(super) fn error_text(&self) -> Option<String> {
+        let shown = self.error.clone()?;
+        Some(match &self.error_detail {
+            Some(d) => format!("{shown}\nDetails: {d}"),
+            None => shown,
+        })
+    }
+
+    pub(super) fn copy_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.error_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(t));
+            cx.emit(SetupEvent::Notification("Copied to the clipboard.".into()));
+        }
     }
 
     pub(super) fn copy_summary(&mut self, cx: &mut Context<Self>) {

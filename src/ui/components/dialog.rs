@@ -1321,6 +1321,18 @@ fn render_error_message(msg: String) -> impl IntoElement {
                     .child("to fix this"),
             )
     } else {
-        div().child(msg)
+        let text = msg.clone();
+        h_flex()
+            .gap_2()
+            .items_start()
+            .child(div().flex_1().min_w_0().child(msg))
+            .child(
+                gpui_kit::component::button::Button::new("dialog-copy-error")
+                    .ghost()
+                    .label("Copy")
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                    }),
+            )
     }
 }

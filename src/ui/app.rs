@@ -293,7 +293,7 @@ impl Render for ApplicationRoot {
                         window,
                         move |_, _, event: &SetupEvent, window, cx| match event {
                             SetupEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                             SetupEvent::ShowAdvanced => {
                                 sidebar.update(cx, |s, cx| {
@@ -325,7 +325,7 @@ impl Render for ApplicationRoot {
                     cx.subscribe_in(&view, window, |_, _, event: &PasskeysEvent, window, cx| {
                         match event {
                             PasskeysEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                         }
                     })
@@ -340,7 +340,7 @@ impl Render for ApplicationRoot {
                     cx.subscribe_in(&view, window, |_, _, event: &AccountsEvent, window, cx| {
                         match event {
                             AccountsEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                         }
                     })
@@ -355,7 +355,7 @@ impl Render for ApplicationRoot {
                     cx.subscribe_in(&view, window, |_, _, event: &SlotsEvent, window, cx| {
                         match event {
                             SlotsEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                         }
                     })
@@ -371,7 +371,7 @@ impl Render for ApplicationRoot {
                         cx.subscribe_in(&view, window, |_, _, event: &PivEvent, window, cx| {
                             match event {
                                 PivEvent::Notification(msg) => {
-                                    window.push_notification(msg.to_string(), cx);
+                                    push_message(window, msg.to_string(), cx);
                                 }
                             }
                         })
@@ -386,7 +386,7 @@ impl Render for ApplicationRoot {
                     cx.subscribe_in(&view, window, |_, _, event: &OpenPgpEvent, window, cx| {
                         match event {
                             OpenPgpEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                         }
                     })
@@ -421,7 +421,7 @@ impl Render for ApplicationRoot {
                         window,
                         |_, _, event: &AttestationEvent, window, cx| match event {
                             AttestationEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                         },
                     )
@@ -436,7 +436,7 @@ impl Render for ApplicationRoot {
                     cx.subscribe_in(&view, window, |_, _, event: &OffboardEvent, window, cx| {
                         match event {
                             OffboardEvent::Notification(msg) => {
-                                window.push_notification(msg.to_string(), cx);
+                                push_message(window, msg.to_string(), cx);
                             }
                         }
                     })
@@ -575,5 +575,59 @@ impl Render for ApplicationRoot {
             .size_full()
             .overflow_hidden()
             .child(body)
+    }
+}
+
+/// True for messages that report a failure, so they can be copied and don't
+/// vanish before they're read.
+fn looks_like_error(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    [
+        "fail",
+        "error",
+        "couldn't",
+        "could not",
+        "can't",
+        "cannot",
+        "invalid",
+        "denied",
+        "not allowed",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
+}
+
+/// Show a toast. Errors stay until dismissed and get a Copy button.
+fn push_message(window: &mut Window, msg: String, cx: &mut App) {
+    if !looks_like_error(&msg) {
+        window.push_notification(msg, cx);
+        return;
+    }
+    let text = msg.clone();
+    let note =
+        gpui_kit::component::notification::Notification::error(msg).action(move |_, _, _| {
+            let text = text.clone();
+            gpui_kit::component::button::Button::new("copy-error")
+                .label("Copy")
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                })
+        });
+    window.push_notification(note, cx);
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::looks_like_error;
+
+    #[test]
+    fn errors_are_recognised() {
+        assert!(looks_like_error("Save failed: disk full"));
+        assert!(looks_like_error("PIV: Invalid PIN"));
+        assert!(looks_like_error("Couldn't read the key"));
+        assert!(!looks_like_error("Summary copied to the clipboard."));
+        assert!(!looks_like_error(
+            "Advanced tools are now listed in the sidebar."
+        ));
     }
 }

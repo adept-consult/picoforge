@@ -1,7 +1,7 @@
 //! Setup screen rendering: one page per step, plain language throughout.
 
-use super::view_model::{SetupViewModel, Step, recovery_notes};
 use super::text::pgp_pin_status;
+use super::view_model::{SetupViewModel, Step, recovery_notes};
 use crate::ui::components::page_view::PageView;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -518,6 +518,13 @@ impl Render for SetupViewModel {
                                 .text_sm()
                                 .text_color(rgb(ERR))
                                 .child(e),
+                        )
+                        .child(
+                            Button::new("setup-copy-error")
+                                .ghost()
+                                .icon(Icon::default().path("icons/copy.svg"))
+                                .label("Copy")
+                                .on_click(cx.listener(|this, _, _, cx| this.copy_error(cx))),
                         ),
                 )
             })
